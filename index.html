@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3f8f2" />
+    <meta name="description" content="A shared classroom geometric shape studio." />
+    <title>Shape Studio</title>
+    <link rel="stylesheet" href="stage.css" />
+    <link rel="stylesheet" href="shape-studio.css" />
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <script defer src="firebase-config.js"></script>
+    <script defer src="catalog.js"></script>
+    <script defer src="shape-app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell shape-studio-shell">
+      <header class="topbar">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">⬡</span><div><h1 class="brand-title">Shape Studio</h1><p class="brand-subtitle">Move, turn, and combine shapes!</p></div></div>
+        <div class="top-actions">
+          <span class="connection-status" id="connection-status" role="status" aria-live="polite">Starting…</span>
+          <div class="qr-panel"><span>Scan to join</span><div id="qr-code" aria-label="QR code for this page"></div></div>
+          <button class="teacher-lock" id="teacher-lock" type="button" aria-pressed="false">Lock stage</button>
+          <button class="teacher-mode" id="teacher-mode" type="button" aria-pressed="false">Teacher mode</button>
+          <button class="teacher-clear" id="teacher-clear" type="button">Clear Stage</button>
+        </div>
+      </header>
+      <main class="stage-area shape-studio">
+        <section class="stage-frame" id="stage" aria-label="Shared shape stage">
+          <div class="stage-heading">OUR SHAPE PICTURE</div>
+          <div class="stage-empty" id="stage-empty"><span class="stage-empty-icon" aria-hidden="true">✳</span><strong>Ready to create!</strong><span>Choose geometric pieces below and combine them into a new picture.</span></div>
+        </section>
+      </main>
+      <section class="shape-tools" aria-label="Shape editing tools">
+        <div class="shape-colors"><strong>Color</strong><div id="color-palette" role="group" aria-label="Shape colors"></div></div>
+        <div class="shape-edit-tools"><strong>Edit selected shape</strong>
+          <button id="shape-smaller" type="button" disabled>− Smaller</button><button id="shape-bigger" type="button" disabled>＋ Bigger</button>
+          <button id="shape-left" type="button" disabled>↶ 15° Counterclockwise</button><button id="shape-right" type="button" disabled>↷ 15° Clockwise</button>
+          <button id="shape-duplicate" type="button" disabled>＋ Duplicate</button><button id="shape-delete" type="button" disabled>× Delete</button>
+        </div>
+      </section>
+      <section class="picture-panel shape-palette-panel" aria-label="Geometric shapes">
+        <div class="tray-heading"><span>Choose a geometric shape</span><span class="tray-hint">Tap a shape, then move and combine it on the stage</span></div>
+        <div class="card-tray" id="card-tray" aria-label="Geometric shapes"></div>
+        <nav class="category-tabs" id="category-tabs" aria-label="Shape categories" hidden></nav>
+      </section>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
