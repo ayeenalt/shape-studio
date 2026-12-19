@@ -50,12 +50,12 @@ service cloud.firestore {
           (exists(seatAPath)
             && get(seatAPath).data.uid == request.auth.uid
             && get(seatAPath).data.linkId == get(sessionPath).data.linkId
-            && get(seatAPath).data.expiresAt == get(sessionPath).data.expiresAt
+            && get(seatAPath).data.expiresAt <= get(sessionPath).data.expiresAt
             && get(seatAPath).data.expiresAt > request.time)
           || (exists(seatBPath)
             && get(seatBPath).data.uid == request.auth.uid
             && get(seatBPath).data.linkId == get(sessionPath).data.linkId
-            && get(seatBPath).data.expiresAt == get(sessionPath).data.expiresAt
+            && get(seatBPath).data.expiresAt <= get(sessionPath).data.expiresAt
             && get(seatBPath).data.expiresAt > request.time)
         );
     }
@@ -73,11 +73,18 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['uid', 'linkId', 'expiresAt'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.linkId == get(sessionPath).data.linkId
-        && request.resource.data.expiresAt == get(sessionPath).data.expiresAt
-        && request.resource.data.expiresAt > request.time
+        && validShapeStageSeatExpiry(sessionPath, request.resource.data.expiresAt)
+        && request.resource.data.expiresAt <= get(sessionPath).data.expiresAt
         && (!exists(otherSeatPath)
           || get(otherSeatPath).data.uid != request.auth.uid
           || get(otherSeatPath).data.expiresAt <= request.time);
+    }
+
+    function validShapeStageSeatExpiry(sessionPath, expiresAt) {
+      return expiresAt is timestamp
+        && expiresAt > request.time
+        && (expiresAt == get(sessionPath).data.expiresAt
+          || expiresAt <= request.time + duration.value(3, 'm'));
     }
 
     // Existing one-hour guest links for the original experiment remain valid.

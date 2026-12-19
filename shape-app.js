@@ -2,6 +2,8 @@
   const $ = (selector) => document.querySelector(selector);
   const teacherUid = 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2';
   const maxGuestsPerStage = 2;
+  const seatLeaseDurationMs = 2 * 60 * 1000;
+  const seatHeartbeatIntervalMs = 30 * 1000;
   const firebaseConfig = window.FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
   const guestToken = params.get('guest') || '';
@@ -39,6 +41,9 @@
   let itemUnsubscribe;
   let lockUnsubscribe;
   let seatUnsubscribe;
+  let seatHeartbeatTimer;
+  let seatRenewalInProgress = false;
+  let activeSeatLeaseExpiresAt = 0;
   let expiryTimer;
   let seatExpiryTimer;
   let currentGuestLink = '';
@@ -104,6 +109,69 @@
     }
     const identity = guestSeat ? ` · Guest ${guestSeat.toUpperCase()}` : '';
     setStatus(`Connected · Stage ${activeStageNumber} · ${activeExpiries.length}/${maxGuestsPerStage} guests${identity}`, 'ready');
+  }
+  function stopGuestSeatHeartbeat() {
+    if (seatHeartbeatTimer) clearInterval(seatHeartbeatTimer);
+    seatHeartbeatTimer = null;
+  }
+  function startGuestSeatHeartbeat() {
+    stopGuestSeatHeartbeat();
+    if (!guestSeat || !guestAuth?.currentUser || activeDb !== guestDb) return;
+    seatHeartbeatTimer = setInterval(renewGuestSeat, seatHeartbeatIntervalMs);
+  }
+  function handleLostGuestSeat() {
+    stopGuestSeatHeartbeat();
+    guestSeat = '';
+    activeSeatLeaseExpiresAt = 0;
+    activeSeatExpiries = [];
+    selectedId = '';
+    items.clear();
+    if (itemUnsubscribe) itemUnsubscribe();
+    if (lockUnsubscribe) lockUnsubscribe();
+    if (seatUnsubscribe) seatUnsubscribe();
+    if (seatExpiryTimer) clearTimeout(seatExpiryTimer);
+    $('#leave-stage').hidden = true;
+    drawStage();
+    if (genericGuestLink && guestSessionReady) {
+      $('#stage-picker').hidden = false;
+      $('#guest-choose-stage').hidden = false;
+      renderStageGrid();
+      refreshStageOccupancy();
+      setStatus('Guest spot expired · choose a stage', 'error');
+      notify('This guest spot is no longer active. Choose a stage to rejoin.');
+    } else {
+      showStageMessage('Guest spot expired', 'Reload the original link to try joining this stage again.');
+      setStatus('Guest spot expired', 'error');
+    }
+  }
+  async function renewGuestSeat() {
+    if (seatRenewalInProgress || !guestSeat || !guestAuth?.currentUser || activeDb !== guestDb
+      || Date.now() >= guestExpiresAt) return;
+    const side = guestSeat;
+    const stageId = activeStageId;
+    const leaseExpiresAt = Math.min(guestExpiresAt, Date.now() + seatLeaseDurationMs);
+    const wasExpired = activeSeatLeaseExpiresAt <= Date.now();
+    seatRenewalInProgress = true;
+    try {
+      await guestDb.collection('shapeStageSeats').doc(stageId).collection('seats').doc(side).update({
+        expiresAt: firebase.firestore.Timestamp.fromMillis(leaseExpiresAt)
+      });
+      activeSeatLeaseExpiresAt = leaseExpiresAt;
+      if (wasExpired) subscribeToActiveStage();
+    } catch (error) {
+      if (seatHeartbeatTimer && guestSeat === side && activeStageId === stageId
+        && (error.code === 'permission-denied' || error.code === 'not-found')) {
+        handleLostGuestSeat();
+        return;
+      }
+      if (seatHeartbeatTimer && guestSeat === side && activeStageId === stageId) {
+        setStatus(`Guest spot renewal failed · Stage ${activeStageNumber}`, 'error');
+        notify(`Could not renew this guest spot: ${error.message}`);
+        console.error('Could not renew the Shape Studio guest seat.', error);
+      }
+    } finally {
+      seatRenewalInProgress = false;
+    }
   }
   function showStageMessage(title, message) {
     hideAccess();
@@ -310,6 +378,23 @@
       notify(`Stage ${activeStageNumber} cleared.`);
     } catch (error) { notify(`Could not clear this stage: ${error.message}`); }
   }
+  async function resetGuestSpots() {
+    if (!teacherMode) return;
+    if (!confirm(`Release both guest spots for Stage ${activeStageNumber}? Guests currently in this stage will be disconnected.`)) return;
+    const seats = teacherDb.collection('shapeStageSeats').doc(activeStageId).collection('seats');
+    try {
+      await teacherDb.runTransaction(async (transaction) => {
+        const [seatA, seatB] = await Promise.all([transaction.get(seats.doc('a')), transaction.get(seats.doc('b'))]);
+        if (seatA.exists) transaction.delete(seatA.ref);
+        if (seatB.exists) transaction.delete(seatB.ref);
+      });
+      notify(`Guest spots released for Stage ${activeStageNumber}.`);
+      refreshStageOccupancy();
+    } catch (error) {
+      notify(`Could not release guest spots: ${error.message}`);
+      console.error(`Could not release guest spots for Stage ${activeStageNumber}.`, error);
+    }
+  }
   function drawQr(url) {
     const target = $('#qr-code'); target.replaceChildren();
     $('#qr-panel').hidden = false;
@@ -337,15 +422,16 @@
         error.code = 'shape-stage/full';
         throw error;
       }
+      const leaseExpiresAt = Math.min(guestExpiresAt, Date.now() + seatLeaseDurationMs);
       transaction.set(seatRefs[side], {
         uid,
         linkId: guestToken,
-        expiresAt: firebase.firestore.Timestamp.fromMillis(guestExpiresAt)
+        expiresAt: firebase.firestore.Timestamp.fromMillis(leaseExpiresAt)
       });
       if (previousSeatRef && previousSeat?.exists && previousSeat.data().uid === uid) {
         transaction.delete(previousSeatRef);
       }
-      return side;
+      return { side, leaseExpiresAt };
     });
   }
   async function createGuestLink() {
@@ -396,6 +482,7 @@
         if (itemUnsubscribe) itemUnsubscribe();
         if (lockUnsubscribe) lockUnsubscribe();
         if (seatUnsubscribe) seatUnsubscribe();
+        stopGuestSeatHeartbeat();
         if (seatExpiryTimer) clearTimeout(seatExpiryTimer);
         guestAuth.signOut().catch((error) => console.error('Could not sign out after Shape Studio link expiry.', error));
         activeDb = null; guestSeat = ''; guestSessionReady = false; activeSeatExpiries = []; items.clear(); drawStage();
@@ -405,6 +492,9 @@
         showStageMessage('Guest link expired', 'Ask the teacher for a new one-hour link.');
         setStatus('Stage link expired', 'error');
       }, guestExpiresAt - Date.now());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') renewGuestSeat();
+      });
       renderStageGrid();
       if (genericGuestLink && !validStage(guestStage)) {
         $('#stage-picker').hidden = false;
@@ -426,7 +516,7 @@
     if (!guestSessionReady || !validStage(number) || (!genericGuestLink && number !== guestStage)) return;
     setStatus(`Joining Stage ${number}…`, 'preview');
     try {
-      const side = await claimGuestSeat(guestAuth.currentUser.uid, stageIdFor(number));
+      const { side, leaseExpiresAt } = await claimGuestSeat(guestAuth.currentUser.uid, stageIdFor(number));
       if (itemUnsubscribe) itemUnsubscribe();
       if (lockUnsubscribe) lockUnsubscribe();
       if (seatUnsubscribe) seatUnsubscribe();
@@ -434,6 +524,7 @@
       activeStageNumber = number;
       activeStageId = stageIdFor(number);
       guestSeat = side;
+      activeSeatLeaseExpiresAt = leaseExpiresAt;
       activeDb = guestDb;
       locked = false;
       selectedId = '';
@@ -450,6 +541,7 @@
       drawStage();
       centerCanvasOnStage();
       subscribeToActiveStage();
+      startGuestSeatHeartbeat();
       setStatus(`Joined Stage ${number} · Guest ${side.toUpperCase()}`, 'ready');
     } catch (error) {
       if (genericGuestLink) {
@@ -478,14 +570,17 @@
     $('#leave-stage').hidden = true;
     $('#stage-picker').hidden = false;
     $('#teacher-lock').hidden = false; $('#teacher-clear').hidden = false;
+    $('#reset-guest-spots').hidden = false;
     renderActiveStage(); centerCanvasOnStage(); subscribeToActiveStage(); refreshStageOccupancy(); setStatus('Teacher connected', 'ready');
   }
   async function leaveStage() {
     if (!guestSeat || !guestAuth?.currentUser) return;
     const side = guestSeat;
+    stopGuestSeatHeartbeat();
     try {
       await guestDb.collection('shapeStageSeats').doc(activeStageId).collection('seats').doc(side).delete();
     } catch (error) {
+      startGuestSeatHeartbeat();
       notify(`Could not release Guest ${side.toUpperCase()}'s spot: ${error.message}`);
       return;
     }
@@ -494,7 +589,9 @@
     if (seatUnsubscribe) seatUnsubscribe();
     if (expiryTimer) clearTimeout(expiryTimer);
     if (seatExpiryTimer) clearTimeout(seatExpiryTimer);
+    stopGuestSeatHeartbeat();
     activeDb = null; guestSeat = ''; guestSessionReady = false; activeSeatExpiries = []; selectedId = ''; items.clear();
+    activeSeatLeaseExpiresAt = 0;
     $('#leave-stage').hidden = true;
     $('#guest-choose-stage').hidden = true;
     drawStage();
@@ -620,6 +717,7 @@
     $('#choose-stage').hidden = true; $('#create-guest-link').hidden = true; $('#leave-stage').hidden = true;
     $('#guest-choose-stage').hidden = true;
     $('#teacher-lock').hidden = true; $('#teacher-clear').hidden = true;
+    $('#reset-guest-spots').hidden = true;
     items.clear(); drawStage(); showAccess(); setStatus('Teacher signed out', 'preview');
   });
   $('#access-sign-in').addEventListener('click', openLogin);
@@ -672,6 +770,7 @@
     catch (error) { notify(`Could not change the stage lock: ${error.message}`); }
   });
   $('#teacher-clear').addEventListener('click', clearCurrentStage);
+  $('#reset-guest-spots').addEventListener('click', resetGuestSpots);
   $('#leave-stage').addEventListener('click', leaveStage);
   $('#create-guest-link').addEventListener('click', createGuestLink);
   $('#copy-guest-link').addEventListener('click', async () => {

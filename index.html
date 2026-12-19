@@ -14,7 +14,7 @@
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
     <script defer src="firebase-config.js"></script>
     <script defer src="catalog.js"></script>
-    <script defer src="shape-app.js?v=shape-35-8"></script>
+    <script defer src="shape-app.js?v=shape-35-9"></script>
   </head>
   <body>
     <div class="app-shell shape-studio-shell">
@@ -28,6 +28,7 @@
           <div class="qr-panel" id="qr-panel" hidden><span id="qr-label">All 35 stages · 2 guests per stage</span><div id="qr-code" aria-label="Guest QR code">No link</div></div>
           <button class="teacher-lock" id="leave-stage" type="button" hidden>Leave stage</button>
           <button class="teacher-lock" id="teacher-lock" type="button" aria-pressed="false" hidden>Lock stage</button>
+          <button class="teacher-lock" id="reset-guest-spots" type="button" hidden>Reset guest spots</button>
           <button class="teacher-mode" id="teacher-mode" type="button">Teacher sign in</button>
           <button class="teacher-clear" id="teacher-clear" type="button" hidden>Clear Stage</button>
         </div>
@@ -40,7 +41,7 @@
 
       <section class="shape-stage-picker" id="stage-picker" aria-label="Choose one of 35 shape stages" hidden>
         <div class="shape-stage-picker-heading">
-          <div><h2>Choose a shape stage</h2><p>Each card shows current guest spots. Full stages show 2/2; choose an available stage. Reopen this link to return.</p></div>
+          <div><h2>Choose a shape stage</h2><p>Each card shows current guest spots. Full stages show 2/2; choose an available stage. Closing a tab frees its spot automatically after about 2 minutes.</p></div>
           <button class="refresh-stage-counts" id="refresh-stage-counts" type="button">Refresh counts</button>
         </div>
         <div class="shape-stage-grid" id="shape-stage-grid"></div>
