@@ -287,10 +287,11 @@
       if (error.code === 'shape-stage/full') {
         showStageMessage('Stage is full', 'Both guest spots are occupied. Reload this link after a guest leaves, or ask the teacher for a fresh link.');
         setStatus('Stage full · 2/2 guests', 'error');
+      } else if (error.code === 'permission-denied') {
+        showStageMessage('Unable to verify stage link', 'This link may be invalid or expired. Ask the teacher for a fresh one.');
+        setStatus('Could not verify stage link', 'error');
       } else {
-        showAccess(error.code === 'permission-denied'
-          ? 'This stage link could not be verified. Firebase stage-link rules must be published, or ask the teacher for a fresh link.'
-          : (error.message || 'Could not join the stage. Ask the teacher for a fresh link.'));
+        showAccess(error.message || 'Could not join the stage. Ask the teacher for a fresh link.');
         setStatus('Could not join stage', 'error');
       }
       console.error('Could not establish the shape-stage guest session.', error);
