@@ -424,6 +424,7 @@
     $('#teacher-mode').hidden = false;
     $('#choose-stage').hidden = false; $('#create-guest-link').hidden = false; $('#guest-choose-stage').hidden = true;
     $('#leave-stage').hidden = true;
+    $('#stage-picker').hidden = false;
     $('#teacher-lock').hidden = false; $('#teacher-clear').hidden = false;
     renderActiveStage(); centerCanvasOnStage(); subscribeToActiveStage(); setStatus('Teacher connected', 'ready');
   }
