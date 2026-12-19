@@ -11,13 +11,21 @@ service cloud.firestore {
         || stageId.matches('shape-stage-(0[2-9]|[12][0-9]|3[0-5])');
     }
 
+    function isValidShapeStageInvite(linkId, expiresAt) {
+      let linkPath = /databases/$(database)/documents/guestLinks/$(linkId);
+      return exists(linkPath)
+        && (get(linkPath).data.stageId == 'shape-studio-all-stages'
+          || isShapeStage(get(linkPath).data.stageId))
+        && get(linkPath).data.expiresAt == expiresAt
+        && get(linkPath).data.expiresAt > request.time;
+    }
+
     function isValidShapeStageGuestLink(linkId, expiresAt, stageId) {
       let linkPath = /databases/$(database)/documents/guestLinks/$(linkId);
       return isShapeStage(stageId)
-        && exists(linkPath)
-        && get(linkPath).data.stageId == stageId
-        && get(linkPath).data.expiresAt == expiresAt
-        && get(linkPath).data.expiresAt > request.time;
+        && isValidShapeStageInvite(linkId, expiresAt)
+        && (get(linkPath).data.stageId == 'shape-studio-all-stages'
+          || get(linkPath).data.stageId == stageId);
     }
 
     function hasValidShapeStageSession(stageId) {
@@ -220,7 +228,8 @@ service cloud.firestore {
           && request.resource.data.createdBy == request.auth.uid)
         ||
         (request.resource.data.keys().hasOnly(['stageId', 'expiresAt', 'createdAt', 'createdBy'])
-          && isShapeStage(request.resource.data.stageId)
+          && (request.resource.data.stageId == 'shape-studio-all-stages'
+            || isShapeStage(request.resource.data.stageId))
           && request.resource.data.expiresAt is timestamp
           && request.resource.data.expiresAt > request.time
           && request.resource.data.createdBy == request.auth.uid)
@@ -251,12 +260,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/guestLinks/$(request.resource.data.linkId))
         && (
           isValidGuestLink(request.resource.data.linkId, request.resource.data.expiresAt)
-          || (exists(/databases/$(database)/documents/guestLinks/$(request.resource.data.linkId))
-            && isValidShapeStageGuestLink(
-              request.resource.data.linkId,
-              request.resource.data.expiresAt,
-              get(/databases/$(database)/documents/guestLinks/$(request.resource.data.linkId)).data.stageId
-            ))
+          || isValidShapeStageInvite(request.resource.data.linkId, request.resource.data.expiresAt)
           || isValidStage35GuestLink(
             request.resource.data.linkId,
             request.resource.data.expiresAt,

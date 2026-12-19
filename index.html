@@ -4,17 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#f3f8f2" />
-    <meta name="description" content="A shared geometric Shape Studio with 35 independent stages." />
+    <meta name="description" content="A shared geometric Shape Studio with 35 independent, guest-selectable stages and a large zoomable canvas." />
     <title>Shape Studio · 35 stages</title>
     <link rel="stylesheet" href="stage.css?v=shape-35-3" />
-    <link rel="stylesheet" href="shape-studio.css?v=shape-35-3" />
+    <link rel="stylesheet" href="shape-studio.css?v=shape-35-4" />
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
     <script defer src="firebase-config.js"></script>
     <script defer src="catalog.js"></script>
-    <script defer src="shape-app.js?v=shape-35-4"></script>
+    <script defer src="shape-app.js?v=shape-35-5"></script>
   </head>
   <body>
     <div class="app-shell shape-studio-shell">
@@ -23,8 +23,9 @@
         <div class="top-actions">
           <span class="connection-status" id="connection-status" role="status" aria-live="polite">Connecting…</span>
           <button class="teacher-lock" id="choose-stage" type="button" hidden>Choose stage</button>
-          <button class="teacher-lock" id="create-guest-link" type="button" hidden>New 1-hour link</button>
-          <div class="qr-panel" id="qr-panel" hidden><span id="qr-label">Stage 1 · 2 guest spots</span><div id="qr-code" aria-label="Guest QR code">No link</div></div>
+          <button class="teacher-lock" id="create-guest-link" type="button" hidden>Generate 1-hour guest link</button>
+          <button class="teacher-lock" id="guest-choose-stage" type="button" hidden>Choose stage</button>
+          <div class="qr-panel" id="qr-panel" hidden><span id="qr-label">All 35 stages · 2 guests per stage</span><div id="qr-code" aria-label="Guest QR code">No link</div></div>
           <button class="teacher-lock" id="leave-stage" type="button" hidden>Leave stage</button>
           <button class="teacher-lock" id="teacher-lock" type="button" aria-pressed="false" hidden>Lock stage</button>
           <button class="teacher-mode" id="teacher-mode" type="button">Teacher sign in</button>
@@ -32,21 +33,34 @@
         </div>
       </header>
       <section class="guest-link-banner" id="guest-link-banner" hidden>
-        <strong>Stage link · 2 guest spots · expires in 1 hour</strong>
+        <strong>Guest link · all 35 stages · 2 guests per stage · expires in 1 hour</strong>
         <input id="guest-link-url" type="url" readonly aria-label="Stage guest link" />
         <button id="copy-guest-link" type="button">Copy link</button>
       </section>
 
       <section class="shape-stage-picker" id="stage-picker" aria-label="Choose one of 35 shape stages" hidden>
-        <div class="shape-stage-picker-heading"><h2>Choose a shape stage</h2><p>Each stage has its own saved shapes and student link.</p></div>
+        <div class="shape-stage-picker-heading"><h2>Choose a shape stage</h2><p>Choose any stage. Each one has two guest spots; if a stage is full, try another. Reopen this link to return to your stage.</p></div>
         <div class="shape-stage-grid" id="shape-stage-grid"></div>
       </section>
 
       <main class="stage-area shape-studio">
         <section class="stage-frame" id="stage" aria-label="Shared shape stage">
           <div class="stage-heading" id="stage-heading">STAGE 1 · SHAPE PICTURE</div>
-          <div class="shape-stage-divider" aria-hidden="true"><span class="side-a">A</span><span class="side-b">B</span></div>
-          <div class="stage-empty" id="stage-empty"><span class="stage-empty-icon" aria-hidden="true">✳</span><strong>Ready for two creators!</strong><span>Both guests can move any shape anywhere across the shared stage.</span></div>
+          <div class="canvas-controls" role="group" aria-label="Canvas zoom controls">
+            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+            <output id="zoom-level" aria-live="polite">40%</output>
+            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+            <button id="zoom-reset" type="button">Reset view</button>
+          </div>
+          <div class="stage-scroll" id="stage-scroll" tabindex="0" aria-label="Large shared shape canvas. Drag empty space to pan; use the zoom controls.">
+            <div class="canvas-help" aria-hidden="true">Drag blank space to pan · scroll to explore · pinch or use controls to zoom</div>
+            <div class="stage-sizer" id="stage-sizer">
+              <div class="shape-stage-canvas" id="stage-canvas">
+                <div class="shape-stage-divider" aria-hidden="true"><span class="side-a">A</span><span class="side-b">B</span></div>
+                <div class="stage-empty" id="stage-empty"><span class="stage-empty-icon" aria-hidden="true">✳</span><strong>Ready for two creators!</strong><span>Pan and zoom to work anywhere on this shared canvas.</span></div>
+              </div>
+            </div>
+          </div>
         </section>
       </main>
 

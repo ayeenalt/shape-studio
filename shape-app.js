@@ -7,14 +7,21 @@
   const guestToken = params.get('guest') || '';
   const guestExpiresAt = Number(params.get('expires') || 0);
   const guestStage = Number(params.get('stage') || 0);
+  const genericGuestLink = params.get('all') === '1';
   const isGuestLink = Boolean(guestToken || guestExpiresAt);
   const stage = $('#stage');
+  const stageViewport = $('#stage-scroll');
+  const stageSizer = $('#stage-sizer');
+  const stageCanvas = $('#stage-canvas');
   const tray = $('#card-tray');
   const palette = $('#color-palette');
   const status = $('#connection-status');
   const toast = $('.toast');
   let activeStageNumber = validStage(guestStage) ? guestStage : validStage(Number(params.get('stage'))) ? Number(params.get('stage')) : 1;
   let activeStageId = stageIdFor(activeStageNumber);
+  const canvasWorldWidth = 6000;
+  const canvasWorldHeight = 4000;
+  const defaultCanvasZoom = 0.4;
   let guestApp;
   let guestAuth;
   let teacherApp;
@@ -37,9 +44,38 @@
   let currentGuestLink = '';
   let guestSeat = '';
   let activeSeatExpiries = [];
+  let canvasZoom = defaultCanvasZoom;
+  let viewportPointers = new Map();
+  let viewportGesture = null;
+  let guestSessionReady = false;
 
   function validStage(number) { return Number.isInteger(number) && number >= 1 && number <= 35; }
   function stageIdFor(number) { return number === 1 ? 'colors-shapes' : `shape-stage-${String(number).padStart(2, '0')}`; }
+  function configureCanvasSize() {
+    stageSizer.style.width = `${canvasWorldWidth * canvasZoom}px`;
+    stageSizer.style.height = `${canvasWorldHeight * canvasZoom}px`;
+    stageCanvas.style.transform = `scale(${canvasZoom})`;
+    $('#zoom-level').textContent = `${Math.round(canvasZoom * 100)}%`;
+  }
+  function centerCanvasOnStage() {
+    stageViewport.scrollLeft = Math.max(0, (canvasWorldWidth * canvasZoom - stageViewport.clientWidth) / 2);
+    stageViewport.scrollTop = Math.max(0, (canvasWorldHeight * canvasZoom - stageViewport.clientHeight) / 2);
+  }
+  function zoomCanvas(nextZoom, anchorX, anchorY, anchorWorld) {
+    const rect = stageViewport.getBoundingClientRect();
+    const offsetX = Math.max(0, Math.min(stageViewport.clientWidth, anchorX - rect.left));
+    const offsetY = Math.max(0, Math.min(stageViewport.clientHeight, anchorY - rect.top));
+    const worldX = anchorWorld ? anchorWorld.x : (stageViewport.scrollLeft + offsetX) / canvasZoom;
+    const worldY = anchorWorld ? anchorWorld.y : (stageViewport.scrollTop + offsetY) / canvasZoom;
+    canvasZoom = Math.max(0.2, Math.min(1.5, nextZoom));
+    configureCanvasSize();
+    stageViewport.scrollLeft = Math.max(0, worldX * canvasZoom - offsetX);
+    stageViewport.scrollTop = Math.max(0, worldY * canvasZoom - offsetY);
+  }
+  function shapeWidthPixels(width) { return Math.max(32, width * 4); }
+  function itemMaxX(item) { return 100 - (shapeWidthPixels(item.width) / canvasWorldWidth) * 100; }
+  function itemMaxY(item) { return 100 - (shapeWidthPixels(item.width) / canvasWorldHeight) * 100; }
+  function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
   function chooseGuestSeat(seats, uid, now = Date.now()) {
     const sides = ['a', 'b'];
     const existingSeat = sides.find((side) => seats[side]?.uid === uid);
@@ -103,32 +139,39 @@
   }
   function renderStageGrid() {
     const grid = $('#shape-stage-grid'); grid.replaceChildren();
+    const heading = $('.shape-stage-picker-heading h2');
+    const description = $('.shape-stage-picker-heading p');
+    heading.textContent = teacherMode ? 'Choose a shape stage' : 'Choose a stage to join';
+    description.textContent = teacherMode
+      ? 'Each stage has its own saved shapes. Guest links open all stages.'
+      : 'Choose any stage. Each has two guest spots; if one is full, try another. Reopen this link to return.';
     for (let number = 1; number <= 35; number += 1) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'shape-stage-card';
-      button.setAttribute('aria-current', String(number === activeStageNumber));
+      button.setAttribute('aria-current', String(number === activeStageNumber && Boolean(guestSeat || teacherMode)));
       const numberLabel = document.createElement('span'); numberLabel.className = 'shape-stage-number'; numberLabel.textContent = String(number);
-      const title = document.createElement('span'); title.className = 'shape-stage-name'; title.textContent = `Stage ${number}`;
+      const title = document.createElement('span'); title.className = 'shape-stage-name';
+      title.textContent = teacherMode ? `Stage ${number}` : `Stage ${number} · Join`;
       button.append(numberLabel, title); button.addEventListener('click', () => selectStage(number)); grid.append(button);
     }
   }
   function drawStage() {
-    stage.querySelectorAll('.stage-piece').forEach((piece) => piece.remove());
+    stageCanvas.querySelectorAll('.stage-piece').forEach((piece) => piece.remove());
     const ordered = Array.from(items.values()).sort((a, b) => a.createdAtMs - b.createdAtMs);
     $('#stage-empty').hidden = ordered.length > 0;
     ordered.forEach((item) => {
       const piece = document.createElement('button'); piece.type = 'button';
       piece.className = `stage-piece shape-piece${item.id === selectedId ? ' is-selected' : ''}`;
-      piece.style.left = `${item.x}%`; piece.style.top = `${item.y}%`; piece.style.width = `${item.width}%`;
+      piece.style.left = `${item.x}%`; piece.style.top = `${item.y}%`; piece.style.width = `${shapeWidthPixels(item.width)}px`;
       piece.setAttribute('aria-label', `${item.name}${item.id === selectedId ? ', selected' : ''}`);
       const image = document.createElement('img'); image.src = window.shapeSvg(item.shape, item.fill || '#3786e8');
       image.alt = item.name; image.draggable = false; image.style.transform = `rotate(${item.rotation || 0}deg)`;
       piece.append(image);
       piece.addEventListener('pointerdown', (event) => {
-        event.preventDefault(); selectedId = item.id;
+        event.preventDefault(); event.stopPropagation(); selectedId = item.id;
         if (teacherMode || (!locked && guestSeat)) dragging = { id: item.id };
         drawStage(); updateTools();
       });
-      stage.append(piece);
+      stageCanvas.append(piece);
     });
     updateTools();
   }
@@ -140,12 +183,16 @@
   }
   function renderActiveStage() {
     $('#stage-heading').textContent = `STAGE ${activeStageNumber} · SHARED SHAPE STUDIO`;
-    $('#qr-label').textContent = `Stage ${activeStageNumber} · 2 guest spots`;
+    $('#qr-label').textContent = 'All 35 stages · 2 guests per stage';
     $('#teacher-lock').textContent = locked ? 'Unlock stage' : 'Lock stage';
     renderStageGrid();
   }
   function selectStage(number) {
-    if (!teacherMode || !validStage(number)) return;
+    if (!validStage(number)) return;
+    if (!teacherMode) {
+      if (guestSessionReady) joinGuestStage(number);
+      return;
+    }
     if (itemUnsubscribe) itemUnsubscribe();
     if (lockUnsubscribe) lockUnsubscribe();
     if (seatUnsubscribe) seatUnsubscribe();
@@ -153,8 +200,8 @@
     activeSeatExpiries = []; guestSeat = '';
     $('#stage-picker').hidden = true; currentGuestLink = ''; $('#guest-link-banner').hidden = true;
     $('#qr-code').replaceChildren(document.createTextNode('No link')); $('#qr-panel').hidden = true;
-    const url = new URL(location.href); url.searchParams.set('stage', String(number)); url.searchParams.delete('guest'); url.searchParams.delete('expires');
-    history.replaceState({}, '', url); renderActiveStage(); drawStage(); subscribeToActiveStage();
+    const url = new URL(location.href); url.searchParams.set('stage', String(number)); url.searchParams.delete('guest'); url.searchParams.delete('expires'); url.searchParams.delete('all');
+    history.replaceState({}, '', url); renderActiveStage(); drawStage(); centerCanvasOnStage(); subscribeToActiveStage();
   }
   function subscribeToActiveStage() {
     if (!activeDb) return;
@@ -184,11 +231,18 @@
   }
   async function addShape(shape) {
     const user = teacherMode ? teacherAuth.currentUser : guestAuth?.currentUser;
-    if (!activeDb || !user) return notify('Open this stage with a teacher sign-in or active stage link.');
-    const side = items.size % 2 === 0 ? 0 : 1; const sideCount = Math.floor(items.size / 2);
+    if (!activeDb || !user || (!teacherMode && !guestSeat)) return notify('Choose a stage before adding shapes.');
+    const view = stageViewport.getBoundingClientRect();
+    const centerX = (stageViewport.scrollLeft + view.width / 2) / canvasZoom;
+    const centerY = (stageViewport.scrollTop + view.height / 2) / canvasZoom;
+    const width = 18;
+    const size = shapeWidthPixels(width);
+    const sideOffset = guestSeat === 'a' ? -180 : guestSeat === 'b' ? 180 : (items.size % 2 ? 180 : -180);
+    const stagger = (items.size % 6) * 24;
     const item = { name: shape.name, shape: shape.shape, fill: selectedFill, src: window.shapeSvg(shape.shape, selectedFill),
-      x: side === 0 ? 22 + (sideCount % 4) * 5 : 60 + (sideCount % 4) * 5,
-      y: 24 + (Math.floor(sideCount / 4) % 4) * 10, width: 18, rotation: 0, authorId: user.uid,
+      x: clamp(((centerX + sideOffset + stagger - size / 2) / canvasWorldWidth) * 100, 0, 100 - (size / canvasWorldWidth) * 100),
+      y: clamp(((centerY + stagger - size / 2) / canvasWorldHeight) * 100, 0, 100 - (size / canvasWorldHeight) * 100),
+      width, rotation: 0, authorId: user.uid,
       createdAt: firebase.firestore.FieldValue.serverTimestamp() };
     try { const reference = await activeDb.collection('stages').doc(activeStageId).collection('items').add(item); selectedId = reference.id; }
     catch (error) { notify(`Could not add shape: ${error.message}`); console.error('Could not add shape.', error); }
@@ -212,11 +266,18 @@
     if (typeof window.QRCode !== 'function') { target.textContent = 'QR is unavailable'; return; }
     new window.QRCode(target, { text: url, width: 104, height: 104, colorDark: '#21352c', colorLight: '#fff', correctLevel: window.QRCode.CorrectLevel.M });
   }
-  async function claimGuestSeat(uid) {
-    const seats = guestDb.collection('shapeStageSeats').doc(activeStageId).collection('seats');
+  async function claimGuestSeat(uid, stageId) {
+    const seats = guestDb.collection('shapeStageSeats').doc(stageId).collection('seats');
     const seatRefs = { a: seats.doc('a'), b: seats.doc('b') };
+    const previousSeatRef = guestSeat && activeStageId !== stageId
+      ? guestDb.collection('shapeStageSeats').doc(activeStageId).collection('seats').doc(guestSeat)
+      : null;
     return guestDb.runTransaction(async (transaction) => {
-      const [seatA, seatB] = await Promise.all([transaction.get(seatRefs.a), transaction.get(seatRefs.b)]);
+      const [seatA, seatB, previousSeat] = await Promise.all([
+        transaction.get(seatRefs.a),
+        transaction.get(seatRefs.b),
+        previousSeatRef ? transaction.get(previousSeatRef) : Promise.resolve(null)
+      ]);
       const side = chooseGuestSeat({
         a: seatA.exists ? seatA.data() : null,
         b: seatB.exists ? seatB.data() : null
@@ -231,6 +292,9 @@
         linkId: guestToken,
         expiresAt: firebase.firestore.Timestamp.fromMillis(guestExpiresAt)
       });
+      if (previousSeatRef && previousSeat?.exists && previousSeat.data().uid === uid) {
+        transaction.delete(previousSeatRef);
+      }
       return side;
     });
   }
@@ -242,35 +306,41 @@
       const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
       const expiresAt = Date.now() + 60 * 60 * 1000;
       await teacherDb.collection('guestLinks').doc(token).set({
-        stageId: activeStageId, expiresAt: firebase.firestore.Timestamp.fromMillis(expiresAt),
+        stageId: 'shape-studio-all-stages', expiresAt: firebase.firestore.Timestamp.fromMillis(expiresAt),
         createdAt: firebase.firestore.FieldValue.serverTimestamp(), createdBy: teacherAuth.currentUser.uid
       });
       const url = new URL(location.href); url.search = '';
-      url.searchParams.set('guest', token); url.searchParams.set('expires', String(expiresAt)); url.searchParams.set('stage', String(activeStageNumber));
+      url.searchParams.set('guest', token); url.searchParams.set('expires', String(expiresAt)); url.searchParams.set('all', '1');
       currentGuestLink = url.toString(); $('#guest-link-url').value = currentGuestLink; $('#guest-link-banner').hidden = false; drawQr(currentGuestLink);
       if (expiryTimer) clearTimeout(expiryTimer);
       expiryTimer = setTimeout(() => { currentGuestLink = ''; $('#guest-link-banner').hidden = true; $('#qr-code').textContent = 'Link expired'; }, Math.max(0, expiresAt - Date.now()));
-      notify(`Stage ${activeStageNumber} link created. Up to 2 guests can join until it expires in one hour.`);
+      notify('Guest link created for all 35 stages. Each stage can hold up to 2 guests for one hour.');
     } catch (error) { notify(`Could not create guest link: ${error.message}`); console.error('Guest link creation failed.', error); }
   }
   async function startGuestSession() {
-    if (!/^[a-f0-9]{64}$/.test(guestToken) || !validStage(guestStage) || guestStage !== Number(params.get('stage')) || guestExpiresAt <= Date.now()) {
-      showStageMessage('Stage link expired', 'Ask the teacher for a new one-hour link to this stage.');
+    if (!/^[a-f0-9]{64}$/.test(guestToken) || guestExpiresAt <= Date.now() || (!genericGuestLink && !validStage(guestStage))) {
+      showStageMessage('Guest link expired or invalid', 'Ask the teacher for a new one-hour link.');
       setStatus('Stage link expired', 'error'); return;
     }
-    activeStageNumber = guestStage; activeStageId = stageIdFor(guestStage); renderActiveStage();
-    setStatus('Joining stage…', 'preview');
+    setStatus('Verifying guest link…', 'preview');
     try {
       if (!guestAuth.currentUser) await guestAuth.signInAnonymously();
       const user = guestAuth.currentUser;
       await guestDb.collection('guestSessions').doc(user.uid).set({
         linkId: guestToken, expiresAt: firebase.firestore.Timestamp.fromMillis(guestExpiresAt)
       });
-      guestSeat = await claimGuestSeat(user.uid);
-      activeDb = guestDb; teacherMode = false; hideAccess();
+      guestSessionReady = true;
+      activeDb = guestDb;
+      teacherMode = false;
+      hideAccess();
       $('#expired-screen').hidden = true;
-      $('#choose-stage').hidden = true; $('#create-guest-link').hidden = true; $('#leave-stage').hidden = false;
-      $('#teacher-lock').hidden = true; $('#teacher-clear').hidden = true;
+      $('#teacher-mode').hidden = true;
+      $('#choose-stage').hidden = true;
+      $('#create-guest-link').hidden = true;
+      $('#guest-choose-stage').hidden = true;
+      $('#leave-stage').hidden = true;
+      $('#teacher-lock').hidden = true;
+      $('#teacher-clear').hidden = true;
       if (expiryTimer) clearTimeout(expiryTimer);
       expiryTimer = setTimeout(() => {
         if (itemUnsubscribe) itemUnsubscribe();
@@ -278,23 +348,72 @@
         if (seatUnsubscribe) seatUnsubscribe();
         if (seatExpiryTimer) clearTimeout(seatExpiryTimer);
         guestAuth.signOut().catch((error) => console.error('Could not sign out after Shape Studio link expiry.', error));
-        activeDb = null; guestSeat = ''; activeSeatExpiries = []; items.clear(); drawStage();
-        showStageMessage('Stage link expired', 'Ask the teacher for a new one-hour link to this stage.');
+        activeDb = null; guestSeat = ''; guestSessionReady = false; activeSeatExpiries = []; items.clear(); drawStage();
+        $('#stage-picker').hidden = true;
+        $('#guest-choose-stage').hidden = true;
+        $('#leave-stage').hidden = true;
+        showStageMessage('Guest link expired', 'Ask the teacher for a new one-hour link.');
         setStatus('Stage link expired', 'error');
       }, guestExpiresAt - Date.now());
-      subscribeToActiveStage();
-    } catch (error) {
-      if (error.code === 'shape-stage/full') {
-        showStageMessage('Stage is full', 'Both guest spots are occupied. Reload this link after a guest leaves, or ask the teacher for a fresh link.');
-        setStatus('Stage full · 2/2 guests', 'error');
-      } else if (error.code === 'permission-denied') {
-        showStageMessage('Unable to verify stage link', 'This link may be invalid or expired. Ask the teacher for a fresh one.');
-        setStatus('Could not verify stage link', 'error');
+      renderStageGrid();
+      if (genericGuestLink && !validStage(guestStage)) {
+        $('#stage-picker').hidden = false;
+        setStatus('Choose a stage to join', 'preview');
       } else {
-        showAccess(error.message || 'Could not join the stage. Ask the teacher for a fresh link.');
-        setStatus('Could not join stage', 'error');
+        $('#stage-picker').hidden = true;
+        await joinGuestStage(guestStage);
       }
+    } catch (error) {
+      showStageMessage('Unable to verify guest link', error.code === 'permission-denied'
+        ? 'This link may be invalid or expired. Ask the teacher for a fresh one.'
+        : (error.message || 'Ask the teacher for a fresh one-hour link.'));
+      setStatus('Could not verify guest link', 'error');
       console.error('Could not establish the shape-stage guest session.', error);
+    }
+  }
+  async function joinGuestStage(number) {
+    if (!guestSessionReady || !validStage(number) || (!genericGuestLink && number !== guestStage)) return;
+    setStatus(`Joining Stage ${number}…`, 'preview');
+    try {
+      const side = await claimGuestSeat(guestAuth.currentUser.uid, stageIdFor(number));
+      if (itemUnsubscribe) itemUnsubscribe();
+      if (lockUnsubscribe) lockUnsubscribe();
+      if (seatUnsubscribe) seatUnsubscribe();
+      if (seatExpiryTimer) clearTimeout(seatExpiryTimer);
+      activeStageNumber = number;
+      activeStageId = stageIdFor(number);
+      guestSeat = side;
+      activeDb = guestDb;
+      locked = false;
+      selectedId = '';
+      activeSeatExpiries = [];
+      items.clear();
+      $('#stage-picker').hidden = true;
+      $('#guest-choose-stage').hidden = !genericGuestLink;
+      $('#leave-stage').hidden = false;
+      $('#expired-screen').hidden = true;
+      const url = new URL(location.href);
+      if (genericGuestLink) url.searchParams.set('stage', String(number));
+      history.replaceState({}, '', url);
+      renderActiveStage();
+      drawStage();
+      centerCanvasOnStage();
+      subscribeToActiveStage();
+      setStatus(`Joined Stage ${number} · Guest ${side.toUpperCase()}`, 'ready');
+    } catch (error) {
+      if (genericGuestLink) {
+        $('#stage-picker').hidden = false;
+        $('#guest-choose-stage').hidden = false;
+        renderStageGrid();
+      }
+      if (error.code === 'shape-stage/full') {
+        notify(`Stage ${number} is full (2/2 guests). Choose another stage or try again later.`);
+        setStatus(`Stage ${number} is full · choose another`, 'error');
+      } else {
+        notify(`Could not join Stage ${number}: ${error.message}`);
+        setStatus(`Could not join Stage ${number}`, 'error');
+      }
+      console.error(`Could not join Shape Studio Stage ${number}.`, error);
     }
   }
   function activateTeacher() {
@@ -302,9 +421,11 @@
     teacherMode = true; activeDb = teacherDb; hideAccess(); $('#expired-screen').hidden = true;
     $('#teacher-mode').textContent = 'Teacher mode on'; $('#teacher-mode').classList.add('is-active');
     $('#teacher-mode').setAttribute('aria-pressed', 'true');
-    $('#choose-stage').hidden = false; $('#create-guest-link').hidden = false; $('#leave-stage').hidden = true;
+    $('#teacher-mode').hidden = false;
+    $('#choose-stage').hidden = false; $('#create-guest-link').hidden = false; $('#guest-choose-stage').hidden = true;
+    $('#leave-stage').hidden = true;
     $('#teacher-lock').hidden = false; $('#teacher-clear').hidden = false;
-    renderActiveStage(); subscribeToActiveStage(); setStatus('Teacher connected', 'ready');
+    renderActiveStage(); centerCanvasOnStage(); subscribeToActiveStage(); setStatus('Teacher connected', 'ready');
   }
   async function leaveStage() {
     if (!guestSeat || !guestAuth?.currentUser) return;
@@ -320,8 +441,9 @@
     if (seatUnsubscribe) seatUnsubscribe();
     if (expiryTimer) clearTimeout(expiryTimer);
     if (seatExpiryTimer) clearTimeout(seatExpiryTimer);
-    activeDb = null; guestSeat = ''; activeSeatExpiries = []; selectedId = ''; items.clear();
+    activeDb = null; guestSeat = ''; guestSessionReady = false; activeSeatExpiries = []; selectedId = ''; items.clear();
     $('#leave-stage').hidden = true;
+    $('#guest-choose-stage').hidden = true;
     drawStage();
     try {
       await guestAuth.signOut();
@@ -333,6 +455,74 @@
     setStatus('Guest spot released', 'ready');
   }
   function openLogin() { $('#teacher-error').hidden = true; $('#teacher-login').showModal(); $('#teacher-email').focus(); }
+  function pointerDistance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function resetViewportGesture() {
+    const points = Array.from(viewportPointers.entries()).slice(0, 2);
+    if (!points.length) {
+      viewportGesture = null;
+      stageViewport.classList.remove('is-panning');
+      return;
+    }
+    if (points.length === 1) {
+      viewportGesture = {
+        type: 'pan', pointerId: points[0][0], x: points[0][1].x, y: points[0][1].y,
+        scrollLeft: stageViewport.scrollLeft, scrollTop: stageViewport.scrollTop
+      };
+      return;
+    }
+    const [a, b] = points.map((entry) => entry[1]);
+    const rect = stageViewport.getBoundingClientRect();
+    const centerX = (a.x + b.x) / 2;
+    const centerY = (a.y + b.y) / 2;
+    viewportGesture = {
+      type: 'pinch',
+      distance: Math.max(1, pointerDistance(a, b)),
+      zoom: canvasZoom,
+      worldX: (stageViewport.scrollLeft + centerX - rect.left) / canvasZoom,
+      worldY: (stageViewport.scrollTop + centerY - rect.top) / canvasZoom
+    };
+  }
+  stageViewport.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('.stage-piece, .canvas-controls')) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    stageViewport.setPointerCapture(event.pointerId);
+    viewportPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (viewportPointers.size === 1) {
+      viewportGesture = {
+        type: 'pan', pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+        scrollLeft: stageViewport.scrollLeft, scrollTop: stageViewport.scrollTop
+      };
+    } else if (viewportPointers.size === 2) {
+      resetViewportGesture();
+    }
+    stageViewport.classList.add('is-panning');
+  });
+  stageViewport.addEventListener('pointermove', (event) => {
+    if (!viewportPointers.has(event.pointerId)) return;
+    viewportPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (viewportPointers.size > 1 && viewportGesture?.type === 'pinch') {
+      const points = Array.from(viewportPointers.values()).slice(0, 2);
+      const centerX = (points[0].x + points[1].x) / 2;
+      const centerY = (points[0].y + points[1].y) / 2;
+      zoomCanvas(viewportGesture.zoom * pointerDistance(points[0], points[1]) / viewportGesture.distance,
+        centerX, centerY, { x: viewportGesture.worldX, y: viewportGesture.worldY });
+    } else if (viewportGesture?.type === 'pan' && viewportGesture.pointerId === event.pointerId) {
+      stageViewport.scrollLeft = viewportGesture.scrollLeft - (event.clientX - viewportGesture.x);
+      stageViewport.scrollTop = viewportGesture.scrollTop - (event.clientY - viewportGesture.y);
+    }
+  });
+  const endViewportPointer = (event) => {
+    viewportPointers.delete(event.pointerId);
+    resetViewportGesture();
+  };
+  stageViewport.addEventListener('pointerup', endViewportPointer);
+  stageViewport.addEventListener('pointercancel', endViewportPointer);
+  stageViewport.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    zoomCanvas(canvasZoom * (event.deltaY < 0 ? 1.1 : 0.9), event.clientX, event.clientY);
+  }, { passive: false });
 
   $('#shape-smaller').addEventListener('click', () => { const item = items.get(selectedId); if (item) saveItem(item.id, { width: Math.max(8, item.width - 2) }); });
   $('#shape-bigger').addEventListener('click', () => { const item = items.get(selectedId); if (item) saveItem(item.id, { width: Math.min(36, item.width + 2) }); });
@@ -346,16 +536,20 @@
     const item = items.get(selectedId); if (!item) return;
     const user = teacherMode ? teacherAuth.currentUser : guestAuth.currentUser;
     try { const ref = await itemCollection().add({ name: item.name, shape: item.shape, fill: item.fill,
-      src: window.shapeSvg(item.shape, item.fill), x: Math.min(82, item.x + 5), y: Math.min(82, item.y + 5),
+      src: window.shapeSvg(item.shape, item.fill), x: Math.min(itemMaxX(item), item.x + 1.5), y: Math.min(itemMaxY(item), item.y + 1.5),
       width: item.width, rotation: item.rotation || 0, authorId: user.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() }); selectedId = ref.id; }
     catch (error) { notify(`Could not duplicate shape: ${error.message}`); }
   });
   document.addEventListener('pointermove', (event) => {
     if (!dragging) return; const item = items.get(dragging.id); if (!item) return;
-    const rect = stage.getBoundingClientRect();
-    item.x = Math.max(0, Math.min(100 - item.width, ((event.clientX - rect.left) / rect.width) * 100 - item.width / 2));
-    item.y = Math.max(0, Math.min(92, ((event.clientY - rect.top) / rect.height) * 100 - 4));
-    const piece = stage.querySelector('.stage-piece.is-selected'); if (piece) { piece.style.left = `${item.x}%`; piece.style.top = `${item.y}%`; }
+    const rect = stageViewport.getBoundingClientRect();
+    const worldX = (event.clientX - rect.left + stageViewport.scrollLeft) / canvasZoom;
+    const worldY = (event.clientY - rect.top + stageViewport.scrollTop) / canvasZoom;
+    const width = shapeWidthPixels(item.width);
+    item.x = clamp(((worldX - width / 2) / canvasWorldWidth) * 100, 0, itemMaxX(item));
+    item.y = clamp(((worldY - width / 2) / canvasWorldHeight) * 100, 0, itemMaxY(item));
+    const piece = stageCanvas.querySelector('.stage-piece.is-selected');
+    if (piece) { piece.style.left = `${item.x}%`; piece.style.top = `${item.y}%`; }
   });
   document.addEventListener('pointerup', async () => {
     if (!dragging) return; const item = items.get(dragging.id); dragging = null;
@@ -368,7 +562,10 @@
     if (seatUnsubscribe) seatUnsubscribe(); if (seatExpiryTimer) clearTimeout(seatExpiryTimer);
     guestSeat = ''; activeSeatExpiries = [];
     $('#teacher-mode').textContent = 'Teacher sign in'; $('#teacher-mode').classList.remove('is-active'); $('#teacher-mode').setAttribute('aria-pressed', 'false');
+    guestSessionReady = false;
+    $('#stage-picker').hidden = true;
     $('#choose-stage').hidden = true; $('#create-guest-link').hidden = true; $('#leave-stage').hidden = true;
+    $('#guest-choose-stage').hidden = true;
     $('#teacher-lock').hidden = true; $('#teacher-clear').hidden = true;
     items.clear(); drawStage(); showAccess(); setStatus('Teacher signed out', 'preview');
   });
@@ -392,6 +589,23 @@
     } finally { submit.disabled = false; }
   });
   $('#choose-stage').addEventListener('click', () => { $('#stage-picker').hidden = !$('#stage-picker').hidden; renderStageGrid(); });
+  $('#guest-choose-stage').addEventListener('click', () => {
+    $('#stage-picker').hidden = !$('#stage-picker').hidden;
+    renderStageGrid();
+  });
+  $('#zoom-in').addEventListener('click', () => {
+    const rect = stageViewport.getBoundingClientRect();
+    zoomCanvas(canvasZoom * 1.2, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+  $('#zoom-out').addEventListener('click', () => {
+    const rect = stageViewport.getBoundingClientRect();
+    zoomCanvas(canvasZoom / 1.2, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+  $('#zoom-reset').addEventListener('click', () => {
+    canvasZoom = defaultCanvasZoom;
+    configureCanvasSize();
+    centerCanvasOnStage();
+  });
   $('#teacher-lock').addEventListener('click', async () => {
     if (!teacherMode) return;
     const nextLocked = !locked;
@@ -408,14 +622,14 @@
   });
 
   async function start() {
-    renderStageGrid(); renderActiveStage(); drawTray(); drawPalette();
+    configureCanvasSize(); renderStageGrid(); renderActiveStage(); drawTray(); drawPalette();
     if (!['apiKey', 'authDomain', 'projectId', 'appId'].every((key) => firebaseConfig[key])) { setStatus('Firebase configuration missing', 'error'); showAccess('Firebase configuration is missing.'); return; }
     try {
       guestApp = firebase.initializeApp(firebaseConfig, 'shape-studio-guest'); guestAuth = guestApp.auth(); guestDb = guestApp.firestore();
       teacherApp = firebase.initializeApp(firebaseConfig, 'shape-studio-teacher'); teacherAuth = teacherApp.auth(); teacherDb = teacherApp.firestore();
       setStatus('Checking stage access…', 'preview');
       if (isGuestLink) {
-        if (!/^[a-f0-9]{64}$/.test(guestToken) || !validStage(guestStage) || guestExpiresAt <= Date.now()) {
+        if (!/^[a-f0-9]{64}$/.test(guestToken) || (!genericGuestLink && !validStage(guestStage)) || guestExpiresAt <= Date.now()) {
           showStageMessage('Stage link expired', 'Ask the teacher for a new one-hour link to this stage.');
           setStatus('Stage link expired', 'error'); return;
         }

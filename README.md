@@ -2,7 +2,7 @@
 
 Shape Studio has 35 independent stages. Stage 1 uses `stages/colors-shapes`; Stages 2–35 use `stages/shape-stage-02` through `stages/shape-stage-35`.
 
-Teachers sign in, choose a stage, and create a one-hour link for up to two guests. The first two guests occupy spots A and B. A third guest is blocked while both spots are occupied. Guests share one board and can move any shape anywhere on it; the center line labels the two guest spots. Both spots free automatically when the link expires.
+Teachers sign in and create one one-hour link for all 35 stages. Guests choose a stage from the link; each stage has two shared guest spots, A and B. A third guest is blocked while both spots are occupied, but can choose another stage. Guests share the stage's shapes on a large 6,000 × 4,000 canvas, with horizontal/vertical scrolling, drag-to-pan, pinch or button zoom, and a center divider. Reopening the same link in the same browser returns a guest to their selected stage; spots become available when the link expires or a guest leaves.
 
 ## Firestore rules
 
