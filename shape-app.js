@@ -44,6 +44,9 @@
   let currentGuestLink = '';
   let guestSeat = '';
   let activeSeatExpiries = [];
+  let stageOccupancy = new Map();
+  let stageOccupancyLoaded = false;
+  let stageOccupancyRequest = 0;
   let canvasZoom = defaultCanvasZoom;
   let viewportPointers = new Map();
   let viewportGesture = null;
@@ -141,17 +144,64 @@
     const grid = $('#shape-stage-grid'); grid.replaceChildren();
     const heading = $('.shape-stage-picker-heading h2');
     const description = $('.shape-stage-picker-heading p');
-    heading.textContent = teacherMode ? 'Choose a shape stage' : 'Choose a stage to join';
+    heading.textContent = teacherMode ? 'Manage all 35 stages' : 'Choose a stage to join';
     description.textContent = teacherMode
-      ? 'Each stage has its own saved shapes. Guest links open all stages.'
-      : 'Choose any stage. Each has two guest spots; if one is full, try another. Reopen this link to return.';
+      ? 'Select a stage to manage its shapes, guest spots, lock, and settings. Guest links open all stages.'
+      : 'Each card shows current guest spots. Full stages show 2/2; choose an available stage. Reopen this link to return.';
     for (let number = 1; number <= 35; number += 1) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'shape-stage-card';
       button.setAttribute('aria-current', String(number === activeStageNumber && Boolean(guestSeat || teacherMode)));
       const numberLabel = document.createElement('span'); numberLabel.className = 'shape-stage-number'; numberLabel.textContent = String(number);
-      const title = document.createElement('span'); title.className = 'shape-stage-name';
-      title.textContent = teacherMode ? `Stage ${number}` : `Stage ${number} · Join`;
-      button.append(numberLabel, title); button.addEventListener('click', () => selectStage(number)); grid.append(button);
+      const meta = document.createElement('span'); meta.className = 'shape-stage-card-meta';
+      const title = document.createElement('span'); title.className = 'shape-stage-name'; title.textContent = `Stage ${number}`;
+      const occupancy = stageOccupancy.get(number);
+      const spots = document.createElement('span'); spots.className = 'shape-stage-occupancy';
+      if (occupancy) {
+        const full = occupancy.count >= maxGuestsPerStage && !occupancy.mine;
+        button.dataset.full = String(full);
+        button.disabled = full && !teacherMode;
+        spots.textContent = occupancy.mine && !teacherMode
+          ? `Your spot · ${occupancy.count}/2`
+          : full ? 'Full · 2/2' : `${occupancy.count}/2 guests · ${teacherMode ? 'Manage' : 'Join'}`;
+      } else {
+        spots.textContent = stageOccupancyLoaded ? 'Count unavailable' : 'Checking spots…';
+      }
+      meta.append(title, spots);
+      button.append(numberLabel, meta); button.addEventListener('click', () => selectStage(number)); grid.append(button);
+    }
+  }
+  async function refreshStageOccupancy() {
+    if (!activeDb || (!teacherMode && (!genericGuestLink || !guestSessionReady))) return;
+    const requestId = ++stageOccupancyRequest;
+    const database = activeDb;
+    const user = teacherMode ? teacherAuth.currentUser : guestAuth?.currentUser;
+    $('#refresh-stage-counts').disabled = true;
+    try {
+      const entries = await Promise.all(Array.from({ length: 35 }, async (_, index) => {
+        const number = index + 1;
+        const snapshot = await database.collection('shapeStageSeats').doc(stageIdFor(number)).collection('seats').get();
+        const occupants = snapshot.docs
+          .map((doc) => doc.data())
+          .filter((seat) => (seat.expiresAt?.toMillis?.() || 0) > Date.now());
+        return [number, {
+          count: occupants.length,
+          mine: Boolean(user && occupants.some((seat) => seat.uid === user.uid))
+        }];
+      }));
+      if (requestId !== stageOccupancyRequest || database !== activeDb) return;
+      stageOccupancy = new Map(entries);
+      stageOccupancyLoaded = true;
+      renderStageGrid();
+    } catch (error) {
+      if (requestId !== stageOccupancyRequest) return;
+      stageOccupancyLoaded = true;
+      renderStageGrid();
+      notify(`Could not load guest counts: ${error.message}`);
+      console.error('Could not load Shape Studio stage occupancy.', error);
+    } finally {
+      if (requestId === stageOccupancyRequest) {
+        $('#refresh-stage-counts').disabled = false;
+      }
     }
   }
   function drawStage() {
@@ -359,6 +409,7 @@
       if (genericGuestLink && !validStage(guestStage)) {
         $('#stage-picker').hidden = false;
         setStatus('Choose a stage to join', 'preview');
+        refreshStageOccupancy();
       } else {
         $('#stage-picker').hidden = true;
         await joinGuestStage(guestStage);
@@ -405,6 +456,7 @@
         $('#stage-picker').hidden = false;
         $('#guest-choose-stage').hidden = false;
         renderStageGrid();
+        refreshStageOccupancy();
       }
       if (error.code === 'shape-stage/full') {
         notify(`Stage ${number} is full (2/2 guests). Choose another stage or try again later.`);
@@ -426,7 +478,7 @@
     $('#leave-stage').hidden = true;
     $('#stage-picker').hidden = false;
     $('#teacher-lock').hidden = false; $('#teacher-clear').hidden = false;
-    renderActiveStage(); centerCanvasOnStage(); subscribeToActiveStage(); setStatus('Teacher connected', 'ready');
+    renderActiveStage(); centerCanvasOnStage(); subscribeToActiveStage(); refreshStageOccupancy(); setStatus('Teacher connected', 'ready');
   }
   async function leaveStage() {
     if (!guestSeat || !guestAuth?.currentUser) return;
@@ -589,11 +641,17 @@
       error.hidden = false;
     } finally { submit.disabled = false; }
   });
-  $('#choose-stage').addEventListener('click', () => { $('#stage-picker').hidden = !$('#stage-picker').hidden; renderStageGrid(); });
+  $('#choose-stage').addEventListener('click', () => {
+    $('#stage-picker').hidden = !$('#stage-picker').hidden;
+    renderStageGrid();
+    if (!$('#stage-picker').hidden) refreshStageOccupancy();
+  });
   $('#guest-choose-stage').addEventListener('click', () => {
     $('#stage-picker').hidden = !$('#stage-picker').hidden;
     renderStageGrid();
+    if (!$('#stage-picker').hidden) refreshStageOccupancy();
   });
+  $('#refresh-stage-counts').addEventListener('click', refreshStageOccupancy);
   $('#zoom-in').addEventListener('click', () => {
     const rect = stageViewport.getBoundingClientRect();
     zoomCanvas(canvasZoom * 1.2, rect.left + rect.width / 2, rect.top + rect.height / 2);

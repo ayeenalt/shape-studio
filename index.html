@@ -7,14 +7,14 @@
     <meta name="description" content="A shared geometric Shape Studio with 35 independent, guest-selectable stages and a large zoomable canvas." />
     <title>Shape Studio · 35 stages</title>
     <link rel="stylesheet" href="stage.css?v=shape-35-3" />
-    <link rel="stylesheet" href="shape-studio.css?v=shape-35-4" />
+    <link rel="stylesheet" href="shape-studio.css?v=shape-35-5" />
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
     <script defer src="firebase-config.js"></script>
     <script defer src="catalog.js"></script>
-    <script defer src="shape-app.js?v=shape-35-6"></script>
+    <script defer src="shape-app.js?v=shape-35-8"></script>
   </head>
   <body>
     <div class="app-shell shape-studio-shell">
@@ -22,7 +22,7 @@
         <div class="brand"><span class="brand-mark" aria-hidden="true">⬡</span><div><h1 class="brand-title">Shape Studio</h1><p class="brand-subtitle">35 independent shape stages</p></div></div>
         <div class="top-actions">
           <span class="connection-status" id="connection-status" role="status" aria-live="polite">Connecting…</span>
-          <button class="teacher-lock" id="choose-stage" type="button" hidden>Choose stage</button>
+          <button class="teacher-lock" id="choose-stage" type="button" aria-label="Manage all 35 stages" hidden>Manage stages</button>
           <button class="teacher-lock" id="create-guest-link" type="button" hidden>Generate 1-hour guest link</button>
           <button class="teacher-lock" id="guest-choose-stage" type="button" hidden>Choose stage</button>
           <div class="qr-panel" id="qr-panel" hidden><span id="qr-label">All 35 stages · 2 guests per stage</span><div id="qr-code" aria-label="Guest QR code">No link</div></div>
@@ -39,7 +39,10 @@
       </section>
 
       <section class="shape-stage-picker" id="stage-picker" aria-label="Choose one of 35 shape stages" hidden>
-        <div class="shape-stage-picker-heading"><h2>Choose a shape stage</h2><p>Choose any stage. Each one has two guest spots; if a stage is full, try another. Reopen this link to return to your stage.</p></div>
+        <div class="shape-stage-picker-heading">
+          <div><h2>Choose a shape stage</h2><p>Each card shows current guest spots. Full stages show 2/2; choose an available stage. Reopen this link to return.</p></div>
+          <button class="refresh-stage-counts" id="refresh-stage-counts" type="button">Refresh counts</button>
+        </div>
         <div class="shape-stage-grid" id="shape-stage-grid"></div>
       </section>
 
