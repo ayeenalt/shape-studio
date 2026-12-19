@@ -1,9 +1,17 @@
 # Shape Studio
 
-A standalone Shapes app for the `ayeenalt/shape-studio` GitHub Pages repository. It stores its work in the `colors-shapes` Firestore stage and does not use the 35-stage app's collection.
+Shape Studio has 35 independent stages. Stage 1 uses `stages/colors-shapes`; Stages 2–35 use `stages/shape-stage-02` through `stages/shape-stage-35`.
 
-## Publish
+Teachers sign in, choose a stage, and create a one-hour link for up to two guests. The first two guests occupy spots A and B. A third guest is blocked while both spots are occupied. Guests share one board and can move any shape anywhere on it; the center line labels the two guest spots. Both spots free automatically when the link expires.
 
-Create a new public repository named `shape-studio` under the `ayeenalt` account. Upload every file in this folder to the repository root, then enable GitHub Pages from the `main` branch and `/(root)`. The app address will be `https://ayeenalt.github.io/shape-studio/`.
+## Firestore rules
 
-The Firebase project must allow anonymous sign-in and include `ayeenalt.github.io` among its authorized domains. Teacher-only lock, clear, and edit actions use the existing teacher Firebase account.
+The rules preserve Picture Stage access and add expiring, two-guest Shape Studio seats. Deploy them to the shared Firebase project before creating student links:
+
+```powershell
+firebase deploy --only firestore:rules --project picture-stage
+```
+
+## GitHub Pages
+
+The `ayeenalt/shape-studio` repository is published from `main` and `/(root)`: <https://ayeenalt.github.io/shape-studio/>.

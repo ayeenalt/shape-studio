@@ -1,0 +1,340 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isTeacher() {
+      return request.auth != null
+        && request.auth.uid == 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2';
+    }
+
+    function isShapeStage(stageId) {
+      return stageId == 'colors-shapes'
+        || stageId.matches('shape-stage-(0[2-9]|[12][0-9]|3[0-5])');
+    }
+
+    function isValidShapeStageGuestLink(linkId, expiresAt, stageId) {
+      let linkPath = /databases/$(database)/documents/guestLinks/$(linkId);
+      return isShapeStage(stageId)
+        && exists(linkPath)
+        && get(linkPath).data.stageId == stageId
+        && get(linkPath).data.expiresAt == expiresAt
+        && get(linkPath).data.expiresAt > request.time;
+    }
+
+    function hasValidShapeStageSession(stageId) {
+      let sessionPath = /databases/$(database)/documents/guestSessions/$(request.auth.uid);
+      return request.auth != null
+        && isShapeStage(stageId)
+        && exists(sessionPath)
+        && get(sessionPath).data.expiresAt > request.time
+        && isValidShapeStageGuestLink(
+          get(sessionPath).data.linkId,
+          get(sessionPath).data.expiresAt,
+          stageId
+        );
+    }
+
+    function hasShapeStageSeat(stageId) {
+      let sessionPath = /databases/$(database)/documents/guestSessions/$(request.auth.uid);
+      let seatAPath = /databases/$(database)/documents/shapeStageSeats/$(stageId)/seats/a;
+      let seatBPath = /databases/$(database)/documents/shapeStageSeats/$(stageId)/seats/b;
+      return hasValidShapeStageSession(stageId)
+        && (
+          (exists(seatAPath)
+            && get(seatAPath).data.uid == request.auth.uid
+            && get(seatAPath).data.linkId == get(sessionPath).data.linkId
+            && get(seatAPath).data.expiresAt == get(sessionPath).data.expiresAt
+            && get(seatAPath).data.expiresAt > request.time)
+          || (exists(seatBPath)
+            && get(seatBPath).data.uid == request.auth.uid
+            && get(seatBPath).data.linkId == get(sessionPath).data.linkId
+            && get(seatBPath).data.expiresAt == get(sessionPath).data.expiresAt
+            && get(seatBPath).data.expiresAt > request.time)
+        );
+    }
+
+    function isValidShapeStageGuest(stageId) {
+      return hasValidShapeStageSession(stageId) && hasShapeStageSeat(stageId);
+    }
+
+    function validShapeStageSeatClaim(stageId, seatId) {
+      let sessionPath = /databases/$(database)/documents/guestSessions/$(request.auth.uid);
+      let otherSeatId = seatId == 'a' ? 'b' : 'a';
+      let otherSeatPath = /databases/$(database)/documents/shapeStageSeats/$(stageId)/seats/$(otherSeatId);
+      return seatId in ['a', 'b']
+        && hasValidShapeStageSession(stageId)
+        && request.resource.data.keys().hasOnly(['uid', 'linkId', 'expiresAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.linkId == get(sessionPath).data.linkId
+        && request.resource.data.expiresAt == get(sessionPath).data.expiresAt
+        && request.resource.data.expiresAt > request.time
+        && (!exists(otherSeatPath)
+          || get(otherSeatPath).data.uid != request.auth.uid
+          || get(otherSeatPath).data.expiresAt <= request.time);
+    }
+
+    // Existing one-hour guest links for the original experiment remain valid.
+    function isValidGuestLink(linkId, expiresAt) {
+      let linkPath = /databases/$(database)/documents/guestLinks/$(linkId);
+      return exists(linkPath)
+        && get(linkPath).data.stageId == 'guest-experiment'
+        && get(linkPath).data.expiresAt == expiresAt
+        && get(linkPath).data.expiresAt > request.time;
+    }
+
+    function isActiveStageGroup(groupId, generation) {
+      let settingsPath = /databases/$(database)/documents/settings/stage-groups;
+      return groupId.matches('stage-([1-9]|[12][0-9]|3[0-5])')
+        && exists(settingsPath)
+        && get(settingsPath).data.groups.keys().hasAny([groupId])
+        && get(settingsPath).data.groups[groupId].active == true
+        && get(settingsPath).data.groups[groupId].generation == generation;
+    }
+
+    function isCurrentlyActiveStageGroup(groupId) {
+      let settingsPath = /databases/$(database)/documents/settings/stage-groups;
+      return groupId.matches('stage-([1-9]|[12][0-9]|3[0-5])')
+        && exists(settingsPath)
+        && get(settingsPath).data.groups.keys().hasAny([groupId])
+        && get(settingsPath).data.groups[groupId].active == true;
+    }
+
+    function isValidStage35GuestLink(linkId, expiresAt, groupId) {
+      let linkPath = /databases/$(database)/documents/guestLinks/$(linkId);
+      let link = get(linkPath).data;
+      return exists(linkPath)
+        && link.stageId == 'classroom-35'
+        && link.expiresAt == expiresAt
+        && link.expiresAt > request.time
+        && (groupId == 'all-stages'
+          ? link.groupId == 'all-stages'
+          : (link.groupId == groupId
+              && isActiveStageGroup(groupId, link.generation))
+            || (link.groupId == 'all-stages'
+              && isCurrentlyActiveStageGroup(groupId)));
+    }
+
+    function hasValidStage35Session() {
+      let sessionPath = /databases/$(database)/documents/guestSessions/$(request.auth.uid);
+      let linkId = get(sessionPath).data.linkId;
+      let linkPath = /databases/$(database)/documents/guestLinks/$(linkId);
+      return request.auth != null
+        && exists(sessionPath)
+        && get(sessionPath).data.expiresAt > request.time
+        && exists(linkPath)
+        && get(linkPath).data.stageId == 'classroom-35'
+        && get(linkPath).data.expiresAt == get(sessionPath).data.expiresAt
+        && get(linkPath).data.expiresAt > request.time
+        && (get(linkPath).data.groupId == 'all-stages'
+          || isActiveStageGroup(
+            get(linkPath).data.groupId,
+            get(linkPath).data.generation
+          ));
+    }
+
+    function hasGuestSession() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/guestSessions/$(request.auth.uid));
+    }
+
+    function isValidGuest(stageId) {
+      return request.auth != null
+        && stageId == 'guest-experiment'
+        && exists(/databases/$(database)/documents/guestSessions/$(request.auth.uid))
+        && get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.expiresAt > request.time
+        && isValidGuestLink(
+          get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.linkId,
+          get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.expiresAt
+        );
+    }
+
+    function isValidStage35Guest(groupId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/guestSessions/$(request.auth.uid))
+        && get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.expiresAt > request.time
+        && isValidStage35GuestLink(
+          get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.linkId,
+          get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.expiresAt,
+          groupId
+        );
+    }
+
+    function isExperimentGuest() {
+      return hasGuestSession();
+    }
+
+    function canAccessStage(stageId, groupId) {
+      return stageId == 'guest-experiment'
+        ? (isTeacher() || isValidGuest(stageId))
+        : stageId == 'classroom-35'
+          ? (isTeacher() || isValidStage35Guest(groupId))
+          : isShapeStage(stageId)
+            ? (isTeacher() || isValidShapeStageGuest(stageId))
+            : (request.auth != null && !isExperimentGuest());
+    }
+
+    function isStageLocked(stageId) {
+      return (stageId == 'main'
+          && exists(/databases/$(database)/documents/settings/stage)
+          && get(/databases/$(database)/documents/settings/stage).data.locked == true)
+        || (stageId == 'colors-shapes'
+          && exists(/databases/$(database)/documents/settings/colors-shapes)
+          && get(/databases/$(database)/documents/settings/colors-shapes).data.locked == true)
+        || ((stageId == 'guest-experiment' || stageId == 'classroom-35')
+          && exists(/databases/$(database)/documents/settings/$(stageId))
+          && get(/databases/$(database)/documents/settings/$(stageId)).data.locked == true)
+        || (isShapeStage(stageId)
+          && exists(/databases/$(database)/documents/settings/$(stageId))
+          && get(/databases/$(database)/documents/settings/$(stageId)).data.locked == true);
+    }
+
+    function validShapeFields() {
+      return (!request.resource.data.keys().hasAny(['shape'])
+          || request.resource.data.shape in ['circle', 'triangle', 'square', 'rectangle', 'diamond', 'oval', 'star', 'heart'])
+        && (!request.resource.data.keys().hasAny(['fill'])
+          || (request.resource.data.fill is string && request.resource.data.fill.matches('#[0-9A-Fa-f]{6}')))
+        && (!request.resource.data.keys().hasAny(['rotation'])
+          || (request.resource.data.rotation is number && request.resource.data.rotation >= 0 && request.resource.data.rotation < 360));
+    }
+
+    match /settings/{settingId} {
+      allow read: if settingId == 'stage-groups'
+        ? (isTeacher() || hasValidStage35Session())
+        : settingId == 'guest-experiment'
+          ? (isTeacher() || isValidGuest('guest-experiment'))
+          : settingId == 'classroom-35'
+            ? (isTeacher() || hasGuestSession())
+            : isShapeStage(settingId)
+              ? (isTeacher() || isValidShapeStageGuest(settingId))
+              : (request.auth != null && !isExperimentGuest());
+      allow write: if (settingId == 'stage' || settingId == 'colors-shapes'
+          || settingId == 'guest-experiment' || settingId == 'classroom-35'
+          || settingId == 'stage-groups' || isShapeStage(settingId)) && isTeacher();
+    }
+
+    match /guestLinks/{linkId} {
+      allow create: if isTeacher() && (
+        (request.resource.data.keys().hasOnly(['stageId', 'expiresAt', 'createdAt', 'createdBy'])
+          && request.resource.data.stageId == 'guest-experiment'
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.createdBy == request.auth.uid)
+        ||
+        (request.resource.data.keys().hasOnly(['stageId', 'expiresAt', 'createdAt', 'createdBy'])
+          && isShapeStage(request.resource.data.stageId)
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.createdBy == request.auth.uid)
+        ||
+        (request.resource.data.keys().hasOnly(['stageId', 'groupId', 'panel', 'generation', 'generations', 'expiresAt', 'createdAt', 'createdBy'])
+          && request.resource.data.stageId == 'classroom-35'
+          && request.resource.data.groupId is string
+          && request.resource.data.panel in ['a', 'b']
+          && request.resource.data.generation is number
+          && (request.resource.data.groupId == 'all-stages'
+            ? request.resource.data.generations is map
+            : request.resource.data.groupId.matches('stage-([1-9]|[12][0-9]|3[0-5])')
+              && isActiveStageGroup(request.resource.data.groupId, request.resource.data.generation))
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.createdBy == request.auth.uid)
+      );
+      allow read, update, delete: if false;
+    }
+
+    match /guestSessions/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['linkId', 'expiresAt'])
+        && request.resource.data.linkId is string
+        && request.resource.data.expiresAt is timestamp
+        && exists(/databases/$(database)/documents/guestLinks/$(request.resource.data.linkId))
+        && (
+          isValidGuestLink(request.resource.data.linkId, request.resource.data.expiresAt)
+          || (exists(/databases/$(database)/documents/guestLinks/$(request.resource.data.linkId))
+            && isValidShapeStageGuestLink(
+              request.resource.data.linkId,
+              request.resource.data.expiresAt,
+              get(/databases/$(database)/documents/guestLinks/$(request.resource.data.linkId)).data.stageId
+            ))
+          || isValidStage35GuestLink(
+            request.resource.data.linkId,
+            request.resource.data.expiresAt,
+            get(/databases/$(database)/documents/guestLinks/$(request.resource.data.linkId)).data.groupId
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /shapeStageSeats/{stageId}/seats/{seatId} {
+      allow get, list: if isTeacher() || hasValidShapeStageSession(stageId);
+      allow create: if validShapeStageSeatClaim(stageId, seatId)
+        && !exists(/databases/$(database)/documents/shapeStageSeats/$(stageId)/seats/$(seatId));
+      allow update: if validShapeStageSeatClaim(stageId, seatId)
+        && (resource.data.uid == request.auth.uid || resource.data.expiresAt <= request.time);
+      allow delete: if isTeacher()
+        || (request.auth != null
+          && resource.data.uid == request.auth.uid
+          && hasValidShapeStageSession(stageId));
+    }
+
+    match /stages/{stageId}/items/{itemId} {
+      allow read: if canAccessStage(stageId,
+        stageId == 'classroom-35' ? resource.data.groupId : '');
+      allow create: if canAccessStage(stageId,
+          stageId == 'classroom-35' ? request.resource.data.groupId : '')
+        && (isTeacher() || !isStageLocked(stageId))
+        && request.auth.uid == request.resource.data.authorId
+        && (stageId == 'classroom-35'
+          ? request.resource.data.keys().hasOnly([
+            'name', 'src', 'x', 'y', 'width', 'authorId', 'createdAt', 'shape', 'fill', 'rotation', 'groupId', 'panel', 'kind', 'text'
+          ])
+          : request.resource.data.keys().hasOnly([
+            'name', 'src', 'x', 'y', 'width', 'authorId', 'createdAt', 'shape', 'fill', 'rotation'
+          ]))
+        && (stageId != 'classroom-35' || (
+          request.resource.data.groupId is string
+          && (request.resource.data.groupId.matches('stage-([1-9]|[12][0-9]|3[0-5])')
+            || (request.resource.data.groupId == 'template-stage' && isTeacher()))
+          && request.resource.data.panel in ['a', 'b']
+        ))
+        && request.resource.data.name is string
+        && request.resource.data.src is string
+        && (request.resource.data.src.matches('(images|assets)/.*[.]png')
+          || request.resource.data.src.matches('data:image/svg[+]xml,.*')
+          || (stageId == 'classroom-35' && request.resource.data.kind == 'prompt' && request.resource.data.src == ''))
+        && (stageId != 'classroom-35'
+          || !request.resource.data.keys().hasAny(['kind', 'text'])
+          || (request.resource.data.keys().hasAll(['kind', 'text'])
+            && request.resource.data.kind == 'prompt'
+            && request.resource.data.text is string
+            && request.resource.data.text.size() <= 120))
+        && validShapeFields()
+        && request.resource.data.x is number
+        && request.resource.data.x >= 0 && request.resource.data.x <= 100
+        && request.resource.data.y is number
+        && request.resource.data.y >= 0 && request.resource.data.y <= 100
+        && request.resource.data.width is number
+        && request.resource.data.width >= 8 && request.resource.data.width <= 36;
+      allow update: if canAccessStage(stageId,
+          stageId == 'classroom-35' ? resource.data.groupId : '')
+        && (isTeacher() || (!isStageLocked(stageId)
+          && (isShapeStage(stageId) || request.auth.uid == resource.data.authorId)))
+        && request.resource.data.authorId == resource.data.authorId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['x', 'y', 'width', 'rotation', 'fill', 'src'])
+        && validShapeFields()
+        && request.resource.data.x >= 0 && request.resource.data.x <= 100
+        && request.resource.data.y >= 0 && request.resource.data.y <= 100
+        && request.resource.data.width >= 8 && request.resource.data.width <= 36
+        && request.resource.data.src is string
+        && (request.resource.data.src.matches('(images|assets)/.*[.]png')
+          || request.resource.data.src.matches('data:image/svg[+]xml,.*')
+          || (stageId == 'classroom-35' && request.resource.data.kind == 'prompt' && request.resource.data.src == ''));
+      allow delete: if canAccessStage(stageId,
+          stageId == 'classroom-35' ? resource.data.groupId : '')
+        && (isTeacher() || (!isStageLocked(stageId)
+          && (isShapeStage(stageId) || request.auth.uid == resource.data.authorId)));
+    }
+  }
+}

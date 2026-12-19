@@ -4,36 +4,52 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#f3f8f2" />
-    <meta name="description" content="A shared classroom geometric shape studio." />
-    <title>Shape Studio</title>
-    <link rel="stylesheet" href="stage.css" />
-    <link rel="stylesheet" href="shape-studio.css" />
+    <meta name="description" content="A shared geometric Shape Studio with 35 independent stages." />
+    <title>Shape Studio · 35 stages</title>
+    <link rel="stylesheet" href="stage.css?v=shape-35-3" />
+    <link rel="stylesheet" href="shape-studio.css?v=shape-35-3" />
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
     <script defer src="firebase-config.js"></script>
     <script defer src="catalog.js"></script>
-    <script defer src="shape-app.js"></script>
+    <script defer src="shape-app.js?v=shape-35-3"></script>
   </head>
   <body>
     <div class="app-shell shape-studio-shell">
       <header class="topbar">
-        <div class="brand"><span class="brand-mark" aria-hidden="true">⬡</span><div><h1 class="brand-title">Shape Studio</h1><p class="brand-subtitle">Move, turn, and combine shapes!</p></div></div>
+        <div class="brand"><span class="brand-mark" aria-hidden="true">⬡</span><div><h1 class="brand-title">Shape Studio</h1><p class="brand-subtitle">35 independent shape stages</p></div></div>
         <div class="top-actions">
-          <span class="connection-status" id="connection-status" role="status" aria-live="polite">Starting…</span>
-          <div class="qr-panel"><span>Scan to join</span><div id="qr-code" aria-label="QR code for this page"></div></div>
-          <button class="teacher-lock" id="teacher-lock" type="button" aria-pressed="false">Lock stage</button>
-          <button class="teacher-mode" id="teacher-mode" type="button" aria-pressed="false">Teacher mode</button>
-          <button class="teacher-clear" id="teacher-clear" type="button">Clear Stage</button>
+          <span class="connection-status" id="connection-status" role="status" aria-live="polite">Connecting…</span>
+          <button class="teacher-lock" id="choose-stage" type="button" hidden>Choose stage</button>
+          <button class="teacher-lock" id="create-guest-link" type="button" hidden>New 1-hour link</button>
+          <div class="qr-panel" id="qr-panel" hidden><span id="qr-label">Stage 1 · 2 guest spots</span><div id="qr-code" aria-label="Guest QR code">No link</div></div>
+          <button class="teacher-lock" id="leave-stage" type="button" hidden>Leave stage</button>
+          <button class="teacher-lock" id="teacher-lock" type="button" aria-pressed="false" hidden>Lock stage</button>
+          <button class="teacher-mode" id="teacher-mode" type="button">Teacher sign in</button>
+          <button class="teacher-clear" id="teacher-clear" type="button" hidden>Clear Stage</button>
         </div>
       </header>
+      <section class="guest-link-banner" id="guest-link-banner" hidden>
+        <strong>Stage link · 2 guest spots · expires in 1 hour</strong>
+        <input id="guest-link-url" type="url" readonly aria-label="Stage guest link" />
+        <button id="copy-guest-link" type="button">Copy link</button>
+      </section>
+
+      <section class="shape-stage-picker" id="stage-picker" aria-label="Choose one of 35 shape stages" hidden>
+        <div class="shape-stage-picker-heading"><h2>Choose a shape stage</h2><p>Each stage has its own saved shapes and student link.</p></div>
+        <div class="shape-stage-grid" id="shape-stage-grid"></div>
+      </section>
+
       <main class="stage-area shape-studio">
         <section class="stage-frame" id="stage" aria-label="Shared shape stage">
-          <div class="stage-heading">OUR SHAPE PICTURE</div>
-          <div class="stage-empty" id="stage-empty"><span class="stage-empty-icon" aria-hidden="true">✳</span><strong>Ready to create!</strong><span>Choose geometric pieces below and combine them into a new picture.</span></div>
+          <div class="stage-heading" id="stage-heading">STAGE 1 · SHAPE PICTURE</div>
+          <div class="shape-stage-divider" aria-hidden="true"><span class="side-a">A</span><span class="side-b">B</span></div>
+          <div class="stage-empty" id="stage-empty"><span class="stage-empty-icon" aria-hidden="true">✳</span><strong>Ready for two creators!</strong><span>Both guests can move any shape anywhere across the shared stage.</span></div>
         </section>
       </main>
+
       <section class="shape-tools" aria-label="Shape editing tools">
         <div class="shape-colors"><strong>Color</strong><div id="color-palette" role="group" aria-label="Shape colors"></div></div>
         <div class="shape-edit-tools"><strong>Edit selected shape</strong>
@@ -45,9 +61,24 @@
       <section class="picture-panel shape-palette-panel" aria-label="Geometric shapes">
         <div class="tray-heading"><span>Choose a geometric shape</span><span class="tray-hint">Tap a shape, then move and combine it on the stage</span></div>
         <div class="card-tray" id="card-tray" aria-label="Geometric shapes"></div>
-        <nav class="category-tabs" id="category-tabs" aria-label="Shape categories" hidden></nav>
       </section>
     </div>
-    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <section class="shape-access-screen" id="access-screen" aria-live="polite">
+      <div><h2 id="access-heading">Teacher sign-in required</h2><p id="access-copy">Sign in as the teacher to open the 35 shape stages. Students need an active stage link.</p><button class="access-sign-in" id="access-sign-in" type="button">Teacher sign in</button></div>
+    </section>
+    <dialog class="shape-login-dialog" id="teacher-login">
+      <form id="teacher-login-form" method="dialog">
+        <h2>Teacher sign in</h2>
+        <label for="teacher-email">Teacher email</label>
+        <div class="shape-email-row"><input id="teacher-email" type="password" inputmode="email" autocomplete="off" autocapitalize="none" required /><button id="toggle-email" type="button" aria-pressed="false">Show</button></div>
+        <label for="teacher-password">Password</label>
+        <input id="teacher-password" type="password" autocomplete="current-password" required />
+        <p id="teacher-error" role="alert" hidden></p>
+        <div class="shape-login-actions"><button id="cancel-login" type="button">Cancel</button><button id="submit-login" type="submit">Sign in</button></div>
+      </form>
+    </dialog>
+    <section class="shape-expired-screen" id="expired-screen" hidden><div><h2>Stage link expired</h2><p>Ask the teacher for a new one-hour link to this stage.</p></div></section>
+    <div class="toast" role="status" aria-live="polite"></div>
   </body>
 </html>
